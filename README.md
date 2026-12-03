@@ -427,18 +427,26 @@ the authenticated API.
 
 ## Lab verification
 
-A simulated (loop-device) run of this procedure was performed on a
-development Linux box, **not** on a home Home Assistant server and **not**
-against any live UniFi NVR or camera. Results:
+A simulated run of this procedure was performed on a development Linux
+box (kernel 6.12.113+, container-like, 4 Dec 2026, Australia/Melbourne
+time), **not** on a home Home Assistant server and **not** against any
+live UniFi NVR or camera. Loop image files were used instead of physical
+disks. Each step is PASS or FAIL:
 
-_To be filled after the lab run. Each step is reported PASS or FAIL._
+| Step | Result |
+| --- | --- |
+| Loop devices, GPT, `partx`, ext4 mount | **PASS.** Two 2 GiB loop images, UniFi-like GPT (small p1–p3 plus a large p5), fake Protect tree at `.srv/unifi-protect/video`, read-only remount of p5. `partx -a` was required because udev was not running. Loop devices have no serial numbers; identity was the backing file. |
+| mdadm RAID1 (metadata 1.2), assemble, `--stop`, `--zero-superblock` | **FAIL.** The `md` driver is not in this kernel (`/proc/mdstat` absent, no `/lib/modules`, `modprobe md_mod` fails). A normal Haas box must confirm these steps. The README auto-assembly warning still applies on ordinary Linux. |
+| Wipe (`wipefs -a`, `sgdisk -Z`) and two new ext4 partitions (`frigate`, `nas`) | **PASS**, as a **single-disk fallback** (RAID1 skipped). UUID `fstab` with `nofail`. |
+| `update-initramfs -u` | **FAIL / not applicable** on this box (no initramfs tooling). Do this on the Haas box. |
+| Reboot | **Not possible** here. **PASS** for the stand-in: unmount, then `mount -a` against the lab fstab; both partitions remounted. |
+| Kernel `nfs-server` (`nfsd`) | **FAIL.** `mount -t nfsd` is an unknown filesystem type. |
+| NFS export of the frigate partition, hard mount, nofail, into Frigate as `/media/frigate` | **PASS** using userspace **nfs-ganesha** and a hard NFSv4 mount on loopback. The first attempt **stalled** on `ls`/`touch` (hard mount hung) while Ganesha stayed in NFSv4 grace. After restarting Ganesha with `Graceless = true`, writes succeeded and were visible on the underlying ext4. Use `Graceless` or wait for grace to lift on a new NFS server. |
+| `/config` and the Frigate DB on local disk | **PASS.** `frigate.db` stayed in the local config directory, not on the recordings NFS volume. |
+| Frigate records a test stream onto that NFS mount | **PASS.** Frigate 0.18.3 (`ghcr.io/blakeblackshear/frigate:0.18.3`). `/api/stats` showed `/media/frigate/recordings` as `nfs4` (868 MiB total, ~807 MiB free). Segments landed under `recordings/<UTC date>/<hour>/lab/`. A go2rtc `ffmpeg:testsrc` URL did not work (ffmpeg treated it as a filename); a short looping H.264 file was used as the lab source instead. No further NFS write stalls were seen in the Frigate logs after grace was disabled. |
+| Retention / cleanup | **PASS** for time-based retention. With `expire_interval: 1` (minute) and `continuous.days: 0.002` (~2.9 minutes), the five oldest segments were deleted and newer segments continued to appear. Low-disk cleanup was not forced (the 868 MiB filesystem never filled). |
+| NAS share on the other partition, read/write while Frigate records | **PASS** with a second Docker container bind-mounted to the nas filesystem. A canary file on the nas partition survived Frigate's retention pass; Frigate did not delete or modify it. A Samba daemon was started, but this kernel has no `cifs` client filesystem, so a CIFS mount of the share could not be tested. |
+| Optional iSCSI (LIO / `targetcli`) | **FAIL.** `target_core_mod` and device-mapper are not in this kernel. |
+| Home Assistant OS add-on | **Not tested** (SBLH was left alone). The same class of limit applies: HAOS add-ons do not get host `mdadm` or loop control, and this is the wrong place to build the array. Run Frigate with Docker on ordinary Linux (the Haas box). |
 
-This lab environment is a container-like VM with loop devices and ext4,
-but without the `md` kernel driver (`/proc/mdstat` is absent and cannot
-be loaded: there is no `/lib/modules` tree). Steps that need real mdadm
-arrays are therefore not executable here and must be confirmed on the
-Haas box itself. Home Assistant OS add-ons have the same class of limit
-(no host mdadm/loop control).
-
-A real reboot of this lab box is not possible as part of the test; the
-weaker remount sequence is used instead.
+Nothing in this lab was done to a live UniFi appliance or camera.

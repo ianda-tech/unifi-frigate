@@ -1,0 +1,162 @@
+# Frigate 0.18.3 starter config for a site Haas box.
+# Official schema: https://docs.frigate.video/configuration/
+# Environment substitution uses {FRIGATE_*} only (not ${VAR}).
+# Fill .env from .env.example; never commit real usernames, passwords or hosts.
+
+mqtt:
+  enabled: false
+  # To enable later, set enabled: true and use:
+  # host: "{FRIGATE_MQTT_HOST}"
+  # user: "{FRIGATE_MQTT_USER}"
+  # password: "{FRIGATE_MQTT_PASSWORD}"
+
+# Optional Intel QSV / VAAPI. Uncomment if /dev/dri is passed through.
+# ffmpeg:
+#   hwaccel_args: preset-vaapi
+
+detectors:
+  cpu:
+    type: cpu
+    # Replace with a Coral detector if you uncomment a Coral device in compose:
+    # coral:
+    #   type: edgetpu
+    #   device: usb
+
+# LPR is available in 0.18 and is used by the anpr camera below.
+# It is disabled on cameras that should not read plates.
+# First start downloads OCR models from GitHub, then works offline.
+# https://docs.frigate.video/configuration/license_plate_recognition/
+lpr:
+  enabled: true
+  device: CPU
+
+# Record retention: 0.18 schema uses continuous / motion / alerts / detections.
+# https://docs.frigate.video/configuration/record/
+record:
+  enabled: true
+  continuous:
+    days: 7
+  alerts:
+    retain:
+      days: 30
+      mode: motion
+  detections:
+    retain:
+      days: 30
+      mode: motion
+
+snapshots:
+  enabled: true
+  retain:
+    default: 30
+
+detect:
+  enabled: true
+
+objects:
+  track:
+    - person
+    - car
+  # Do not add license_plate here unless you run a Frigate+ (or other native
+  # plate-detecting) model. The default LPR path uses its own plate detector.
+
+go2rtc:
+  streams:
+    # Hanwha PNM-C16013RVQ is a 4-sensor camera. Each sensor is a separate
+    # RTSP path. Sensors are numbered from 0 (first) to 3 (fourth).
+    #
+    # Official URL pattern (placeholders only):
+    #   rtsp://{user}:{password}@{host}:554/<sensor>/profile<N>/media.smp
+    # Typical profiles (confirm in the camera's streaming settings):
+    #   profile2 = main stream (use for record)
+    #   profile3 = sub stream  (use for detect)
+    # Enable RTSP and a dedicated view-only user on the camera first.
+    # To use the other sensors, copy this pair and change 0/ to 1/, 2/ or 3/.
+    # Source: Hanwha Vision "RTSP URL Information for Hanwha Devices".
+    front_door:
+      - rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_CAM_FRONT_HOST}:554/0/profile2/media.smp
+    front_door_sub:
+      - rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_CAM_FRONT_HOST}:554/0/profile3/media.smp
+    anpr:
+      - rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_CAM_ANPR_HOST}:554/Streaming/Channels/101
+    anpr_sub:
+      - rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_CAM_ANPR_HOST}:554/Streaming/Channels/102
+    # pool and pool_sub are listed here so they are ready when that camera is
+    # added. Leave the pool camera section below commented until then.
+    # pool:
+    #   - rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_CAM_POOL_HOST}:554/Streaming/Channels/101
+    # pool_sub:
+    #   - rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_CAM_POOL_HOST}:554/Streaming/Channels/102
+
+cameras:
+  front_door:
+    enabled: true
+    lpr:
+      enabled: false
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/front_door
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+        - path: rtsp://127.0.0.1:8554/front_door_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    live:
+      streams:
+        Main: front_door
+        Sub: front_door_sub
+
+  # Dedicated number-plate camera. 0.18 supports camera type "lpr".
+  # This starter uses the secondary LPR pipeline (no Frigate+ model):
+  # standard object detection is off, objects.track is empty, and LPR runs
+  # on the full frame when there is motion. If you later use a Frigate+
+  # model, switch to tracking license_plate instead; see the LPR docs.
+  anpr:
+    enabled: true
+    type: lpr
+    lpr:
+      enabled: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/anpr
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+        - path: rtsp://127.0.0.1:8554/anpr_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    detect:
+      enabled: false
+      fps: 5
+    objects:
+      track: []
+    live:
+      streams:
+        Main: anpr
+        Sub: anpr_sub
+
+  # pool:
+  #   # Add this camera after the pool-area U7 Outdoor swap.
+  #   # The U7 Outdoor is a Wi-Fi access point, not a camera.
+  #   enabled: true
+  #   lpr:
+  #     enabled: false
+  #   ffmpeg:
+  #     inputs:
+  #       - path: rtsp://127.0.0.1:8554/pool
+  #         input_args: preset-rtsp-restream
+  #         roles:
+  #           - record
+  #       - path: rtsp://127.0.0.1:8554/pool_sub
+  #         input_args: preset-rtsp-restream
+  #         roles:
+  #           - detect
+  #   live:
+  #     streams:
+  #       Main: pool
+  #       Sub: pool_sub
+
+version: "0.18-0"

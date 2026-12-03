@@ -1,0 +1,61 @@
+# Frigate starter for a site Haas box.
+#
+# Pinned image: ghcr.io/blakeblackshear/frigate:0.18.3
+# Source (checked 2026-12-04):
+#   - https://docs.frigate.video/frigate/updating/  (current stable is 0.18.3)
+#   - https://github.com/blakeblackshear/frigate/releases/tag/v0.18.3
+# Do not use the moving "stable" tag in production; bump this pin deliberately.
+#
+# Copy .env.example to .env and fill in placeholders before starting.
+# Recordings live on a dedicated "frigate" filesystem, exported over NFS and
+# hard-mounted at /media/frigate. Keep /config (and the Frigate DB) on local disk.
+
+services:
+  frigate:
+    container_name: frigate
+    restart: unless-stopped
+    stop_grace_period: 30s
+    image: ghcr.io/blakeblackshear/frigate:0.18.3
+    shm_size: "512mb"  # raise if you add cameras; see docs.frigate.video/frigate/installation
+    env_file:
+      - .env
+    # privileged: true  # not required for a standard x86_64 install
+    # Optional Intel QSV / VAAPI decode. Uncomment and adjust the render node
+    # (ls -l /dev/dri) if this host has an Intel iGPU.
+    # devices:
+    #   - /dev/dri/renderD128:/dev/dri/renderD128
+    # Optional Google Coral TPU (USB or PCIe). Uncomment only the one you have.
+    # devices:
+    #   - /dev/bus/usb:/dev/bus/usb          # USB Coral
+    #   - /dev/apex_0:/dev/apex_0            # PCIe Coral
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      # Config and SQLite DB stay on local disk, not on the recordings volume.
+      - ./config:/config
+      # Preferred: NFS hard mount of the dedicated frigate partition.
+      # Create the named volume below, or bind a host mount of that NFS share.
+      - frigate_media:/media/frigate
+      # Alternative host bind (if you already mounted the NFS export on the host):
+      # - /mnt/frigate:/media/frigate
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: 1000000000
+    ports:
+      - "8971:8971"           # authenticated UI and API (use this one)
+      # - "127.0.0.1:5000:5000"  # internal unauthenticated API; do not publish off-host
+      - "8554:8554"           # go2rtc RTSP restream
+      - "8555:8555/tcp"       # WebRTC
+      - "8555:8555/udp"
+    # Do not expose go2rtc (8554) beyond the trusted LAN without adding auth
+    # in the go2rtc section of config/config.yml.
+
+volumes:
+  frigate_media:
+    driver: local
+    driver_opts:
+      type: nfs
+      # Replace the hostname and export path. hard + nofail: wait for the server,
+      # but do not block host boot if the export is down.
+      o: "addr=frigate-nfs.example.invalid,nfsvers=4,rw,hard,timeo=600,retrans=2,_netdev,nofail"
+      device: ":/export/frigate"

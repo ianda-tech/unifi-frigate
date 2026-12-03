@@ -1,0 +1,14 @@
+# Local secrets and generated files — never commit these
+.env
+*.env
+!.env.example
+
+# Editor / OS
+.DS_Store
+*.swp
+*~
+
+# Lab leftovers (loop images, local mdadm copies, test mounts)
+lab-data/
+*.img
+mdadm.conf.local
